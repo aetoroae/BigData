@@ -35,18 +35,33 @@ print(df.schema)
 
 # Posizione tweet
 # Fase 0: Pulizia JSON
+from pyspark.sql import functions as F
+
+# Fase 0: Pulizia JSON
 df_cleaned = df.withColumn(
     "tweet_text",
     F.coalesce(F.col("extended_tweet.full_text"), F.col("text"))
 ).withColumn(
     "created_at_ts",
-    F.to_timestamp(F.col("created_at"), "EEE MMM dd HH:mm:ss ZZZZ yyyy")
+    # 1. Parsiamo la stringa originale (crea un timestamp UTC)
+    # 2. Lo convertiamo SUBITO in orario Texas ("America/Chicago")
+    # Il risultato viene salvato nella colonna che si chiama già 'created_at_ts'
+    F.from_utc_timestamp(
+        F.to_timestamp(F.col("created_at"), "EEE MMM dd HH:mm:ss ZZZZ yyyy"),
+        "America/Chicago"
+    )
 ).select(
     F.col("id_str").alias("json_id"),
+
+    # Questa colonna ora contiene già l'orario del Texas (es. 2017-08-25 15:30:00)
     F.col("created_at_ts"),
-    # MODIFICA IMPORTANTE: Chiamiamo questa colonna 'event_date' per non confonderla con 'Date' del CSV
+
+    # Estraiamo la data da quell'orario texano
     F.to_date(F.col("created_at_ts")).alias("event_date"),
+
+    # Estraiamo l'ora (0-23) da quell'orario texano
     F.hour(F.col("created_at_ts")).alias("hour"),
+
     F.col("tweet_text"),
     F.col("place.full_name").alias("place_name"),
     F.col("coordinates.coordinates")[1].alias("latitude"),

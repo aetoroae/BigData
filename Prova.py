@@ -1,41 +1,43 @@
-import os
-import sys
-import time
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
 
-# --- 1. CONFIGURAZIONE FORZATA ---
-os.environ['PYSPARK_SUBMIT_ARGS'] = '--driver-memory 8g pyspark-shell'
-os.environ['HADOOP_HOME'] = "C:\\hadoop"
-if "C:\\hadoop\\bin" not in os.environ['PATH']:
-    sys.path.append("C:\\hadoop\\bin")
-    os.environ['PATH'] += ";C:\\hadoop\\bin"
+st.set_page_config(layout="wide") # Opzionale: usa tutta la larghezza dello schermo
 
-from pyspark.sql import SparkSession
-from pyspark.sql import functions as F
+st.title("🌍 Dashboard Geografica Tweet")
+dati_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata"
+df1 = pd.read_csv(f"{dati_dir}/qgeo.csv", sep=',', encoding='utf-8')
+# ---------------------------
 
-print("--- INIZIO STRESS TEST ---")
-spark = SparkSession.builder.appName("MemoryHog").getOrCreate()
+st.subheader("2. Mappa Interattiva (Plotly)")
+st.write("Puoi zoomare, e i colori indicano il Sentiment. Passa il mouse sui punti!")
 
-# Conferma che il LIMITE è 8GB
-max_mem = spark.sparkContext._jvm.java.lang.Runtime.getRuntime().maxMemory() / (1024**3)
-print(f"1. LIMITE AUTORIZZATO (Tetto Massimo): {max_mem:.2f} GB")
+# Creazione della figura
+fig = px.scatter_mapbox(
+    df1,             # Il tuo dataframe
+    lat="latitude",             # Nome della colonna latitudine
+    lon="longitude",             # Nome della colonna longitudine
+    #hover_name="Autore",   # Cosa appare in grassetto nel popup
+    hover_data=["followers","event_date"], # Altri dati nel popup
+    #color="Sentiment",     # COLORA i punti in base a una colonna!
+    # Mappatura colori personalizzata (opzionale)
+    #color_discrete_map={'Positivo': '#00CC96', 'Negativo': '#EF553B', 'Neutro': '#636EFA'},
+    #size="followers",      # (Opzionale) Dimensione del punto in base ai followers
+    size_max=15,           # Dimensione massima dei punti
+    zoom=5,                # Livello di zoom iniziale (1 = mondo intero)
+    height=800, # Altezza della mappa in pixel
+    width=800,
+    center={"lat": 29.7601, "lon": -95.3701}
+)
 
-print("\n2. Sto creando un DataFrame GIGANTE per riempire la RAM...")
-print("   (Questo processo impiegherà circa 30-60 secondi)")
+# --- STILE DELLA MAPPA ---
+# 'carto-positron' è uno stile chiaro e pulito gratuito.
+# Altri stili gratuiti: 'open-street-map', 'carto-darkmatter'
+fig.update_layout(mapbox_style="carto-positron")
 
-# Creiamo 5 Milioni di righe, ognuna contenente una stringa pesante (1KB)
-# 5.000.000 * 1KB = ~5 GB di dati grezzi + overhead Java
-df = spark.range(0, 5_000_000).withColumn("zavorra", F.lit("A" * 1024))
+# Rimuove i margini bianchi attorno alla mappa per un look più pulito
+fig.update_layout(margin={"r":0,"t":0,"l":0,"b":0})
 
-# .cache() dice a Spark: "Tieni tutto in RAM, non cancellare nulla!"
-df.cache()
-
-# L'azione .count() obbliga Spark a calcolare e mettere in memoria
-count = df.count()
-
-print(f"\n3. FATTO! Ho caricato {count} righe pesanti.")
-print("   ORA GUARDA IL TASK MANAGER!")
-print("   Il processo Java dovrebbe occupare circa 4-6 GB.")
-print("   Ti lascio 60 secondi per guardare prima di chiudere...")
-
-time.sleep(60) # Pausa per darti tempo di guardare
-spark.stop()
+# Visualizza in Streamlit usando tutta la larghezza
+st.plotly_chart(fig, use_container_width=True)

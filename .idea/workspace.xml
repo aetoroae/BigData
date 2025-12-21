@@ -4,9 +4,11 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="ff63fa15-f01f-461a-9450-12ba8352cca8" name="Changes" comment="-Aggiunta query">
+    <list default="true" id="ff63fa15-f01f-461a-9450-12ba8352cca8" name="Changes" comment="-Modificata struttura pagina">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Interfaccia.py" beforeDir="false" afterPath="$PROJECT_DIR$/Interfaccia.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Main.py" beforeDir="false" afterPath="$PROJECT_DIR$/Main.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Prova.py" beforeDir="false" afterPath="$PROJECT_DIR$/Prova.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -161,7 +163,8 @@
       <workItem from="1766250077129" duration="4202000" />
       <workItem from="1766262083940" duration="131000" />
       <workItem from="1766262234664" duration="4899000" />
-      <workItem from="1766312205600" duration="5334000" />
+      <workItem from="1766312205600" duration="5525000" />
+      <workItem from="1766319446149" duration="12645000" />
     </task>
     <task id="LOCAL-00001" summary="First commit">
       <option name="closed" value="true" />
@@ -187,7 +190,31 @@
       <option name="project" value="LOCAL" />
       <updated>1766314218606</updated>
     </task>
-    <option name="localTasksCounter" value="4" />
+    <task id="LOCAL-00004" summary="-Aggiunta query">
+      <option name="closed" value="true" />
+      <created>1766317729780</created>
+      <option name="number" value="00004" />
+      <option name="presentableId" value="LOCAL-00004" />
+      <option name="project" value="LOCAL" />
+      <updated>1766317729780</updated>
+    </task>
+    <task id="LOCAL-00005" summary="-Aggiunta query coordinate">
+      <option name="closed" value="true" />
+      <created>1766327875433</created>
+      <option name="number" value="00005" />
+      <option name="presentableId" value="LOCAL-00005" />
+      <option name="project" value="LOCAL" />
+      <updated>1766327875433</updated>
+    </task>
+    <task id="LOCAL-00006" summary="-Modificata struttura pagina">
+      <option name="closed" value="true" />
+      <created>1766327892595</created>
+      <option name="number" value="00006" />
+      <option name="presentableId" value="LOCAL-00006" />
+      <option name="project" value="LOCAL" />
+      <updated>1766327892595</updated>
+    </task>
+    <option name="localTasksCounter" value="7" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -197,7 +224,9 @@
     <MESSAGE value="First commit" />
     <MESSAGE value="Primo commit" />
     <MESSAGE value="-Aggiunta query" />
-    <option name="LAST_COMMIT_MESSAGE" value="-Aggiunta query" />
+    <MESSAGE value="-Aggiunta query coordinate" />
+    <MESSAGE value="-Modificata struttura pagina" />
+    <option name="LAST_COMMIT_MESSAGE" value="-Modificata struttura pagina" />
   </component>
   <component name="XDebuggerManager">
     <watches-manager>
@@ -209,7 +238,7 @@
   </component>
   <component name="com.intellij.coverage.CoverageDataManagerImpl">
     <SUITE FILE_PATH="coverage/ProgettoBigData$Prova.coverage" NAME="Prova Coverage Results" MODIFIED="1766264523570" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
-    <SUITE FILE_PATH="coverage/ProgettoBigData$Main_py.coverage" NAME="Main.py Coverage Results" MODIFIED="1766317187080" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/ProgettoBigData$Main_py.coverage" NAME="Main.py Coverage Results" MODIFIED="1766333502963" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
     <SUITE FILE_PATH="coverage/ProgettoBigData$Main.coverage" NAME="Main Coverage Results" MODIFIED="1766263436233" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/PythonProject$Main.coverage" NAME="Main Coverage Results" MODIFIED="1766153377807" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
   </component>
