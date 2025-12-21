@@ -1,83 +1,144 @@
-#Librerie
+# Librerie e configurazione
+import os
+import sys
+
+# Configurazione ambiente Hadoop per Windows
+os.environ['PYSPARK_SUBMIT_ARGS'] = '--driver-memory 8g pyspark-shell'
+os.environ['HADOOP_HOME'] = "C:\\hadoop"
+sys.path.append("C:\\hadoop\\bin")
+curr_path = os.environ.get('PATH')
+os.environ['PATH'] = f"C:\\hadoop\\bin;{curr_path}"
 
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, to_timestamp, coalesce, explode, when
-import streamlit as st
+from pyspark.sql import functions as F
+from pyspark.sql.types import TimestampType, StructField, StructType, StringType, FloatType
 import pandas as pd
-import numpy as np
 
-
-#Caricamento del dataset
-
+# Creazione contesto spark
 spark = SparkSession.builder \
     .appName("DisasterTweetsIngestion") \
-    .config("spark.driver.memory", "4g") \
     .config("spark.sql.legacy.timeParserPolicy", "LEGACY") \
     .getOrCreate()
 
-# L'asterisco *.gz dice a Spark di prendere tutti i file compressi in quella cartella.
-path_input = "C:/Users/Cristian Trofusha/Desktop/Bigdata/DisastriNaturali/170826213907_hurricane_harvey_2017_20170827_vol-1.json.gz"
-image = "C:/Users/Cristian Trofusha/Desktop/Bigdata/sidebar.jpg"
+# PATH DATI (Verifica che siano corretti sul tuo PC)
+path_input_json = "C:/Users/Cristian Trofusha/Desktop/Bigdata/DisastriNaturali/*.gz"
+path_input_csv = "C:/Users/Cristian Trofusha/Desktop/Bigdata/DisastriNaturali/harvey_data_2017_aidr_classification.txt"
+output_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata"
 
-print("Inizio lettura JSON...")
-# Spark inferisce lo schema leggendo un campione dei file.
-# Se vuoi forzare la lettura di tutto per lo schema usa .option("samplingRatio", 1.0)
-df_raw = spark.read.json(path_input)
+print("--- 1. LETTURA JSON (Contenuto e Luoghi) ---")
+df = spark.read.json(path_input_json)
 
-# 2. Controllo rapido
-print(f"Schema inferito:")
-df_raw.printSchema()
-
-# --- TRASFORMAZIONE: DA RAW (Bronze) A PULITO (Silver) ---
-
-# 1. Definiamo il formato data strano usato da Twitter
-# Esempio reale nei tuoi dati: "Sun Aug 27 12:29:14 +0000 2017"
-#twitter_date_format = "EEE MMM dd HH:mm:ss Z yyyy"
-
-print("Inizio trasformazione e pulizia dati...")
-
-# Creiamo la tabella "Essenziale"
-df_essential = df_raw.select(
-    # 1. TEMPO
-    to_timestamp(col("created_at"), "EEE MMM dd HH:mm:ss Z yyyy").alias("data"),
-
-    # 2. CONTENUTO (Prendi il testo lungo, se manca prendi quello corto)
-    coalesce(col("extended_tweet.full_text"), col("text")).alias("messaggio"),
-
-    # 3. LUOGO (Priorità al luogo del tweet, poi quello del profilo)
-    coalesce(col("place.full_name"), col("user.location")).alias("luogo"),
-
-    # 4. IMMAGINI (Prendi la prima foto se c'è)
-    col("extended_entities.media.media_url")[0].alias("foto_url"),
-
-    # 5. CONTESTO (Flag Retweet e Nome Disastro)
-    when(col("retweeted_status").isNotNull(), True).otherwise(False).alias("is_retweet"),
-    col("aidr.crisis_name").alias("disastro"),
-
-    # 6. AUTORE
-    col("user.screen_name").alias("autore"),
-    col("user.followers_count").alias("followers")
+# Fase 0: Pulizia JSON
+df_cleaned = df.withColumn(
+    "tweet_text",
+    F.coalesce(F.col("extended_tweet.full_text"), F.col("text"))
+).withColumn(
+    "created_at_ts",
+    F.to_timestamp(F.col("created_at"), "EEE MMM dd HH:mm:ss ZZZZ yyyy")
+).select(
+    F.col("id_str").alias("json_id"),
+    F.col("created_at_ts"),
+    # MODIFICA IMPORTANTE: Chiamiamo questa colonna 'event_date' per non confonderla con 'Date' del CSV
+    F.to_date(F.col("created_at_ts")).alias("event_date"),
+    F.hour(F.col("created_at_ts")).alias("hour"),
+    F.col("tweet_text"),
+    F.col("place.full_name").alias("place_name")
 )
 
-# Metti in cache e GUARDA SOLO QUESTO
-df_essential.cache()
+print("--- 2. LETTURA CSV (Etichette AIDR) ---")
+csv_schema = StructType([
+    StructField("TweetID", StringType(), True),
+    StructField("Date", StringType(), True),  # Questa colonna 'Date' creava il conflitto!
+    StructField("AIDRLabel", StringType(), True),
+    StructField("AIDRConfidence", FloatType(), True)
+])
 
-#Interfaccia grafica
-# 1. Titolo e Intestazione
-st.title('📊 La mia prima Dashboard con Streamlit')
-st.markdown("""
-Questa è un'app demo per visualizzare dati. 
-Puoi modificare i parametri nella barra laterale per aggiornare i grafici in tempo reale.
-""")
+df_labels = spark.read \
+    .option("header", "true") \
+    .option("sep", "\t") \
+    .schema(csv_schema) \
+    .csv(path_input_csv)
 
-@st.cache_data
-def get_data():
-    date_rng = pd.date_range(start='1/1/2024', end='1/04/2024', freq='H')
-    df = pd.DataFrame(date_rng, columns=['date'])
-    df['vendite'] = np.random.randint(0, 100, size=(len(date_rng)))
-    df['profitto'] = np.random.randint(0, 100, size=(len(date_rng))) + df['vendite'] * 0.5
-    return df
+# Nota: Non ci serve ricalcolare la data qui perché useremo 'event_date' dal JSON
 
+print("--- 3. JOIN (Unione JSON + CSV) ---")
+# Eseguiamo la join.
+# drop(df_labels.Date) elimina la colonna 'Date' del CSV per sicurezza dopo l'unione
+df_master = df_cleaned.join(
+    df_labels,
+    F.col("json_id") == F.col("TweetID"),
+    "inner"
+).drop(df_labels.Date)
 
+# Cache per velocizzare
+df_master.cache()
+print(f"Join completata. Tweet totali processati: {df_master.count()}")
 
+# ==========================================
+# ESECUZIONE QUERY (Tutte aggiornate con event_date)
+# ==========================================
 
+print("Calcolo Query 1 (Trend Giornaliero)...")
+# Usiamo 'event_date' invece di 'date'
+q1_daily_trend = df_master.groupBy("event_date") \
+    .count() \
+    .orderBy("event_date")
+
+print("Calcolo Query 2 (Zoom Orario sul picco)...")
+if q1_daily_trend.count() > 0:
+    peak_date_row = q1_daily_trend.orderBy(F.desc("count")).first()
+    # Usiamo 'event_date'
+    peak_date = peak_date_row["event_date"]
+
+    # Filtriamo su 'event_date'
+    q2_hourly_zoom = df_master.filter(F.col("event_date") == peak_date) \
+        .groupBy("hour") \
+        .count() \
+        .orderBy("hour")
+else:
+    q2_hourly_zoom = spark.createDataFrame([], schema=StructType(
+        [StructField("hour", StringType()), StructField("count", StringType())]))
+
+print("Calcolo Query 3 (Distribuzione Categorie)...")
+q3_category_dist = df_master \
+    .groupBy("AIDRLabel") \
+    .count() \
+    .withColumnRenamed("count", "total_tweets") \
+    .orderBy(F.desc("total_tweets"))
+
+print("Calcolo Query 4 (Luoghi Critici)...")
+critical_labels = ["injured_or_dead_people", "infrastructure_and_utilities_damage"]
+
+q4_critical_locations = df_master \
+    .filter(F.col("place_name").isNotNull()) \
+    .filter(F.col("AIDRLabel").isin(critical_labels)) \
+    .groupBy("place_name", "AIDRLabel") \
+    .count() \
+    .orderBy(F.desc("count")) \
+    .limit(100)
+
+# ==========================================
+# SALVATAGGIO CSV
+# ==========================================
+if not os.path.exists(output_dir):
+    os.makedirs(output_dir)
+
+print("Salvataggio file CSV...")
+
+pdf_q1 = q1_daily_trend.toPandas()
+# Rinominiamo la colonna nel CSV per chiarezza
+pdf_q1.rename(columns={'event_date': 'date'}, inplace=True)
+pdf_q1.to_csv(f"{output_dir}/q1_trend_giornaliero.csv", index=False)
+
+pdf_q2 = q2_hourly_zoom.toPandas()
+pdf_q2.to_csv(f"{output_dir}/q2_zoom_orario.csv", index=False)
+
+pdf_q3 = q3_category_dist.toPandas()
+pdf_q3.to_csv(f"{output_dir}/q3_categorie.csv", index=False)
+
+pdf_q4 = q4_critical_locations.toPandas()
+pdf_q4.to_csv(f"{output_dir}/q4_luoghi_critici.csv", index=False)
+
+print(f"Tutto fatto! I file sono in: {output_dir}")
+
+spark.stop()
