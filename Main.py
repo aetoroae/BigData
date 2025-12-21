@@ -25,6 +25,9 @@ path_input_json = "C:/Users/Cristian Trofusha/Desktop/Bigdata/DisastriNaturali/*
 path_input_csv = "C:/Users/Cristian Trofusha/Desktop/Bigdata/DisastriNaturali/harvey_data_2017_aidr_classification.txt"
 output_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata"
 
+#Confidenza sull'AIDR
+MIN_CONFIDENCE = 0.6
+
 print("--- 1. LETTURA JSON (Contenuto e Luoghi) ---")
 df = spark.read.json(path_input_json)
 
@@ -101,6 +104,7 @@ else:
 
 print("Calcolo Query 3 (Distribuzione Categorie)...")
 q3_category_dist = df_master \
+    .filter(F.col("AIDRConfidence") >= MIN_CONFIDENCE) \
     .groupBy("AIDRLabel") \
     .count() \
     .withColumnRenamed("count", "total_tweets") \
@@ -112,10 +116,49 @@ critical_labels = ["injured_or_dead_people", "infrastructure_and_utilities_damag
 q4_critical_locations = df_master \
     .filter(F.col("place_name").isNotNull()) \
     .filter(F.col("AIDRLabel").isin(critical_labels)) \
+    .filter(F.col("AIDRConfidence") >= MIN_CONFIDENCE) \
     .groupBy("place_name", "AIDRLabel") \
     .count() \
     .orderBy(F.desc("count")) \
     .limit(100)
+
+print("Calcolo Query 5 (Danni nel tempo)")
+q5_damage_over_time = df_master \
+    .filter(F.col("AIDRLabel") == "infrastructure_and_utilities_damage") \
+    .filter(F.col("AIDRConfidence") >= MIN_CONFIDENCE)\
+    .groupBy("event_date") \
+    .count() \
+    .orderBy("event_date")
+
+print("Calcolo Query 6 (Empatia vs Danni)...")
+q6_emotion_vs_action = df_master \
+    .filter(F.col("AIDRConfidence") > 0.6) \
+    .groupBy("event_date", "AIDRLabel") \
+    .count() \
+    .orderBy("event_date")
+
+print("Calcolo Query 7 (Matrice Giorno-Ora)...")
+
+# Raggruppiamo per Giorno E Ora
+q7_heatmap_data = df_master \
+    .groupBy("event_date", "hour") \
+    .count() \
+    .withColumnRenamed("count", "intensity") \
+    .orderBy("event_date", "hour")
+
+print("Calcolo Query 8 (Top Viral Tweets)...")
+
+# Cerchiamo i messaggi identici ripetuti più volte (segno di RT massiccio)
+# Filtriamo per categorie "utili" per evitare che vinca "Hello" o spam
+target_labels = ["caution_and_advice", "infrastructure_and_utilities_damage", "donation_and_volunteering"]
+
+q8_viral_messages = df_master \
+    .filter(F.col("AIDRLabel").isin(target_labels)) \
+    .groupBy("tweet_text", "AIDRLabel") \
+    .count() \
+    .withColumnRenamed("count", "retweet_count") \
+    .orderBy(F.desc("retweet_count")) \
+    .limit(50) # Prendiamo solo i top 50 messaggi virali
 
 # ==========================================
 # SALVATAGGIO CSV
@@ -138,6 +181,26 @@ pdf_q3.to_csv(f"{output_dir}/q3_categorie.csv", index=False)
 
 pdf_q4 = q4_critical_locations.toPandas()
 pdf_q4.to_csv(f"{output_dir}/q4_luoghi_critici.csv", index=False)
+
+pdf_q5 = q5_damage_over_time.toPandas()
+pdf_q5.to_csv(f"{output_dir}/q5_danni_tempo.csv", index=False)
+
+# Q5
+pdf_q6 = q6_emotion_vs_action.toPandas()
+# Pivot table con Pandas per avere le date sulle righe e le categorie come colonne
+# Questo rende facilissimo fare il grafico su Streamlit
+pdf_q6_pivot = pdf_q6.pivot(index='event_date', columns='AIDRLabel', values='count').fillna(0).reset_index()
+pdf_q6_pivot.rename(columns={'event_date': 'date'}, inplace=True)
+pdf_q6_pivot.to_csv(f"{output_dir}/q6_emotion_vs_action.csv", index=False)
+
+# Q6
+pdf_q7 = q7_heatmap_data.toPandas()
+pdf_q7.rename(columns={'event_date': 'date'}, inplace=True)
+pdf_q7.to_csv(f"{output_dir}/q7_heatmap.csv", index=False)
+
+# Q7
+pdf_q8 = q8_viral_messages.toPandas()
+pdf_q8.to_csv(f"{output_dir}/q8_viral_tweets.csv", index=False)
 
 print(f"Tutto fatto! I file sono in: {output_dir}")
 
