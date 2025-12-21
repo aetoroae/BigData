@@ -31,6 +31,9 @@ MIN_CONFIDENCE = 0.6
 print("--- 1. LETTURA JSON (Contenuto e Luoghi) ---")
 df = spark.read.json(path_input_json)
 
+print(df.schema)
+
+# Posizione tweet
 # Fase 0: Pulizia JSON
 df_cleaned = df.withColumn(
     "tweet_text",
@@ -45,7 +48,9 @@ df_cleaned = df.withColumn(
     F.to_date(F.col("created_at_ts")).alias("event_date"),
     F.hour(F.col("created_at_ts")).alias("hour"),
     F.col("tweet_text"),
-    F.col("place.full_name").alias("place_name")
+    F.col("place.full_name").alias("place_name"),
+    F.col("coordinates.coordinates")[1].alias("latitude"),
+    F.col("coordinates.coordinates")[0].alias("longitude")
 )
 
 print("--- 2. LETTURA CSV (Etichette AIDR) ---")
@@ -160,6 +165,26 @@ q8_viral_messages = df_master \
     .orderBy(F.desc("retweet_count")) \
     .limit(50) # Prendiamo solo i top 50 messaggi virali
 
+# Creiamo il DataFrame selezionando solo i campi necessari
+geo_df = df.select(
+    # Estraiamo la data dal timestamp
+    F.to_date(F.to_timestamp(F.col("created_at"), "EEE MMM dd HH:mm:ss ZZZZ yyyy")).alias("event_date"),
+
+    # Estraiamo le coordinate (Ricorda: array GeoJSON è [Longitudine, Latitudine])
+    F.col("coordinates.coordinates")[1].alias("latitude"),
+    F.col("coordinates.coordinates")[0].alias("longitude"),
+
+    # Numero di follower dell'utente
+    F.col("user.followers_count").alias("followers")
+).filter(
+    # "Non cagando i valori null" -> Filtriamo dove le coordinate NON sono null
+    F.col("latitude").isNotNull() & F.col("longitude").isNotNull()
+).orderBy("event_date")
+
+# Mostriamo il risultato
+geo_df.show()
+
+
 # ==========================================
 # SALVATAGGIO CSV
 # ==========================================
@@ -201,6 +226,9 @@ pdf_q7.to_csv(f"{output_dir}/q7_heatmap.csv", index=False)
 # Q7
 pdf_q8 = q8_viral_messages.toPandas()
 pdf_q8.to_csv(f"{output_dir}/q8_viral_tweets.csv", index=False)
+
+pdf_qgeo = geo_df.toPandas()
+pdf_qgeo.to_csv(f"{output_dir}/qgeo.csv", index=False)
 
 print(f"Tutto fatto! I file sono in: {output_dir}")
 
