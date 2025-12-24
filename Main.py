@@ -1,14 +1,15 @@
-# Librerie e configurazione
+#Librerie di sistema
 import os
 import sys
 
-# Configurazione ambiente Hadoop per Windows
+# Configurazione ambiente Hadoop per Windows, da disattivare su Linux o Macos
 os.environ['PYSPARK_SUBMIT_ARGS'] = '--driver-memory 8g pyspark-shell'
 os.environ['HADOOP_HOME'] = "C:\\hadoop"
 sys.path.append("C:\\hadoop\\bin")
 curr_path = os.environ.get('PATH')
 os.environ['PATH'] = f"C:\\hadoop\\bin;{curr_path}"
 
+#Librerie
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import TimestampType, StructField, StructType, StringType, FloatType
@@ -20,97 +21,99 @@ spark = SparkSession.builder \
     .config("spark.sql.legacy.timeParserPolicy", "LEGACY") \
     .getOrCreate()
 
-# PATH DATI (Verifica che siano corretti sul tuo PC)
+#Path dati
+
+#Utilizzo * per raccogliere i tanti file JSON
 path_input_json = "C:/Users/Cristian Trofusha/Desktop/Bigdata/DisastriNaturali/*.gz"
+#Considero a parte l'unico file tabellare
 path_input_csv = "C:/Users/Cristian Trofusha/Desktop/Bigdata/DisastriNaturali/harvey_data_2017_aidr_classification.txt"
+#Cartella dei risultati
 output_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata"
 
-#Confidenza sull'AIDR
-MIN_CONFIDENCE = 0.6
+#Confidenza sull'AIDR, considerando 10 le categorie totali un predittore casuale avrebbe una confidence di 0.1
+MIN_CONFIDENCE = 0.2
 
 print("--- 1. LETTURA JSON (Contenuto e Luoghi) ---")
 df = spark.read.json(path_input_json)
 
+#Stampo lo schema
+print("Schema grezzo")
 print(df.schema)
 
-# Posizione tweet
-# Fase 0: Pulizia JSON
-from pyspark.sql import functions as F
-
-# Fase 0: Pulizia JSON
+#Pulizia JSON: è pieno di campi inutili ai fini dell'analisi
+print("Pulizia dati")
 df_cleaned = df.withColumn(
+    #Se presente il testo esteso lo prendo, altrimenti prendo l'altro
     "tweet_text",
     F.coalesce(F.col("extended_tweet.full_text"), F.col("text"))
 ).withColumn(
     "created_at_ts",
-    # 1. Parsiamo la stringa originale (crea un timestamp UTC)
-    # 2. Lo convertiamo SUBITO in orario Texas ("America/Chicago")
-    # Il risultato viene salvato nella colonna che si chiama già 'created_at_ts'
+    #Si considera il fuso orario del texas, visto che i dati base utilizzano UTC+0
     F.from_utc_timestamp(
         F.to_timestamp(F.col("created_at"), "EEE MMM dd HH:mm:ss ZZZZ yyyy"),
         "America/Chicago"
     )
 ).select(
     F.col("id_str").alias("json_id"),
-
-    # Questa colonna ora contiene già l'orario del Texas (es. 2017-08-25 15:30:00)
+    #Colonna con l'orario del Texas (UTC-5)
     F.col("created_at_ts"),
 
-    # Estraiamo la data da quell'orario texano
+    #Data
     F.to_date(F.col("created_at_ts")).alias("event_date"),
 
-    # Estraiamo l'ora (0-23) da quell'orario texano
+    #Ora
     F.hour(F.col("created_at_ts")).alias("hour"),
 
+    F.when(F.col("retweeted_status").isNotNull(), True).otherwise(False).alias("is_retweet"),
     F.col("tweet_text"),
+    #Luogo
     F.col("place.full_name").alias("place_name"),
+    #Coordinate geografiche
     F.col("coordinates.coordinates")[1].alias("latitude"),
     F.col("coordinates.coordinates")[0].alias("longitude")
 )
 
-print("--- 2. LETTURA CSV (Etichette AIDR) ---")
+#Lettura del CSV contenente le etichette AIDR
 csv_schema = StructType([
     StructField("TweetID", StringType(), True),
-    StructField("Date", StringType(), True),  # Questa colonna 'Date' creava il conflitto!
+    StructField("Date", StringType(), True),
     StructField("AIDRLabel", StringType(), True),
     StructField("AIDRConfidence", FloatType(), True)
 ])
 
+#Lettura delle labels del csv
 df_labels = spark.read \
     .option("header", "true") \
     .option("sep", "\t") \
     .schema(csv_schema) \
     .csv(path_input_csv)
 
-# Nota: Non ci serve ricalcolare la data qui perché useremo 'event_date' dal JSON
-
-print("--- 3. JOIN (Unione JSON + CSV) ---")
 # Eseguiamo la join.
-# drop(df_labels.Date) elimina la colonna 'Date' del CSV per sicurezza dopo l'unione
+# drop(df_labels.Date) elimina la colonna 'Date' del CSV per sicurezza dopo l'unione per evitare conflitti
 df_master = df_cleaned.join(
     df_labels,
     F.col("json_id") == F.col("TweetID"),
     "inner"
 ).drop(df_labels.Date)
 
-# Cache per velocizzare
+#Cache per velocizzare
 df_master.cache()
-print(f"Join completata. Tweet totali processati: {df_master.count()}")
 
-# ==========================================
-# ESECUZIONE QUERY (Tutte aggiornate con event_date)
-# ==========================================
+#Esecuzione delle query
 
-print("Calcolo Query 1 (Trend Giornaliero)...")
-# Usiamo 'event_date' invece di 'date'
-q1_daily_trend = df_master.groupBy("event_date") \
-    .count() \
-    .orderBy("event_date")
+print("Calcolo Query 1 (Trend Giornaliero)")
+q1_daily_trend = df_cleaned.groupBy("event_date").agg(
+    #1. Conteggio totale dei tweet per giorno (equivalente al tuo precedente .count())
+    F.count("*").alias("count"),
 
-print("Calcolo Query 2 (Zoom Orario sul picco)...")
+    #2. Conteggio dei soli retweet
+    # Somma 1 se la colonna 'is_retweet' è True, altrimenti 0
+    F.sum(F.when(F.col("is_retweet") == True, 1).otherwise(0)).alias("retweet_count")
+).orderBy("event_date")
+
+print("Calcolo Query 2 (Zoom Orario sul picco)")
 if q1_daily_trend.count() > 0:
     peak_date_row = q1_daily_trend.orderBy(F.desc("count")).first()
-    # Usiamo 'event_date'
     peak_date = peak_date_row["event_date"]
 
     # Filtriamo su 'event_date'
@@ -122,15 +125,23 @@ else:
     q2_hourly_zoom = spark.createDataFrame([], schema=StructType(
         [StructField("hour", StringType()), StructField("count", StringType())]))
 
-print("Calcolo Query 3 (Distribuzione Categorie)...")
+print("Calcolo Query 3 (Distribuzione Categorie)")
 q3_category_dist = df_master \
     .filter(F.col("AIDRConfidence") >= MIN_CONFIDENCE) \
     .groupBy("AIDRLabel") \
-    .count() \
-    .withColumnRenamed("count", "total_tweets") \
+    .agg(
+    # 1. Totale complessivo
+    F.count("*").alias("total_tweets"),
+
+    # 2. Conteggio solo Retweet (somma 1 se is_retweet è True)
+    F.sum(F.when(F.col("is_retweet") == True, 1).otherwise(0)).alias("retweet_count"),
+
+    # 3. Conteggio solo Originali (somma 1 se is_retweet è False)
+    F.sum(F.when(F.col("is_retweet") == False, 1).otherwise(0)).alias("original_count")
+) \
     .orderBy(F.desc("total_tweets"))
 
-print("Calcolo Query 4 (Luoghi Critici)...")
+print("Calcolo Query 4 (Luoghi Critici)")
 critical_labels = ["injured_or_dead_people", "infrastructure_and_utilities_damage"]
 
 q4_critical_locations = df_master \
@@ -152,7 +163,7 @@ q5_damage_over_time = df_master \
 
 print("Calcolo Query 6 (Empatia vs Danni)...")
 q6_emotion_vs_action = df_master \
-    .filter(F.col("AIDRConfidence") > 0.6) \
+    .filter(F.col("AIDRConfidence") > MIN_CONFIDENCE) \
     .groupBy("event_date", "AIDRLabel") \
     .count() \
     .orderBy("event_date")
@@ -178,8 +189,9 @@ q8_viral_messages = df_master \
     .count() \
     .withColumnRenamed("count", "retweet_count") \
     .orderBy(F.desc("retweet_count")) \
-    .limit(50) # Prendiamo solo i top 50 messaggi virali
+    .limit(20) # Prendiamo solo i top 50 messaggi virali
 
+print("Dati per")
 # Creiamo il DataFrame selezionando solo i campi necessari
 geo_df = df.select(
     # Estraiamo la data dal timestamp
@@ -192,7 +204,7 @@ geo_df = df.select(
     # Numero di follower dell'utente
     F.col("user.followers_count").alias("followers")
 ).filter(
-    # "Non cagando i valori null" -> Filtriamo dove le coordinate NON sono null
+    #Filtriamo dove le coordinate NON sono null
     F.col("latitude").isNotNull() & F.col("longitude").isNotNull()
 ).orderBy("event_date")
 
@@ -206,10 +218,11 @@ geo_df.show()
 if not os.path.exists(output_dir):
     os.makedirs(output_dir)
 
+#Salvataggio CSV
+#TODO mettere tutti i dataframe in un array e generalizzare
 print("Salvataggio file CSV...")
 
 pdf_q1 = q1_daily_trend.toPandas()
-# Rinominiamo la colonna nel CSV per chiarezza
 pdf_q1.rename(columns={'event_date': 'date'}, inplace=True)
 pdf_q1.to_csv(f"{output_dir}/q1_trend_giornaliero.csv", index=False)
 
@@ -246,5 +259,5 @@ pdf_qgeo = geo_df.toPandas()
 pdf_qgeo.to_csv(f"{output_dir}/qgeo.csv", index=False)
 
 print(f"Tutto fatto! I file sono in: {output_dir}")
-
+#Chiusura Spark
 spark.stop()
