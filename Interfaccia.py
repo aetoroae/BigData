@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
+import plotly.graph_objects as go
 import plotly.express as px
 
 dati_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata"
@@ -20,6 +21,7 @@ def load_data(path):
 
 df1 = load_data("q1_trend_giornaliero.csv")
 df1.rename(columns={'count': 'Numero tweet', 'date': 'Data'}, inplace=True)
+dftweet = load_data("q8_viral_tweets.csv")
 
 # --- SIDEBAR (BARRA LATERALE) DI NAVIGAZIONE ---
 st.sidebar.title("Menu Navigazione")
@@ -32,7 +34,7 @@ except:
 # -------------------------------
 pagina = st.sidebar.radio(
     "Vai a:",
-    ["Home Dashboard", "Analisi Utenti", "Analisi Sentiment"]
+    ["Home", "Mappa Tweet", "Analisi Sentimenti"]
 )
 
 st.sidebar.markdown("---")
@@ -40,12 +42,12 @@ st.sidebar.info("Progetto Big Data - Analisi Twitter")
 
 # --- GESTIONE DELLE PAGINE ---
 
-if pagina == "Home Dashboard":
+if pagina == "Home":
     # --- LA TUA DASHBOARD ATTUALE ---
 
-    if df1 is not None:
+    if df1 is not None and dftweet is not None:
         # 1. Titolo
-        st.markdown("<h3 style='text-align: center;'>Progetto Big data</h3>", unsafe_allow_html=True)
+        st.markdown("<h1 style='text-align: center;'>Progetto Big data</h1>", unsafe_allow_html=True)
 
         # Calcoli
         totale = df1['Numero tweet'].sum()
@@ -59,9 +61,19 @@ if pagina == "Home Dashboard":
             st.metric(label="Tweet analizzati", value=valore_formattato)
 
         st.markdown("---")
+        #Tweet virali
+        st.title("I 20 tweet più virali")
 
+        # 3. Visualizza
+        with st.container(height=600, border=True):
+            for index, row in dftweet.iterrows():
+                st.markdown(f"### 🔥 Count: {row['retweet_count']}")
+                st.write(row['tweet_text'])
+                st.markdown("---")  # Linea separatrice
+        #Fine tweet virali
+        st.markdown("---")
         # 2. Grafico Plotly
-        st.markdown("<h3 style='text-align: center;'>Tweet giornalieri: Uragano Harvey</h3>", unsafe_allow_html=True)
+        st.title("Tweet giornalieri: Uragano Harvey")
 
         fig = px.line(
             df1,
@@ -114,43 +126,97 @@ if pagina == "Home Dashboard":
     else:
         st.error("Errore: Il file CSV non è stato trovato. Controlla il percorso.")
 
-elif pagina == "Analisi Utenti":
+elif pagina == "Mappa Tweet":
 
-    st.title("Mappa tweet",text_alignment="center")
+    import streamlit as st
+    import pandas as pd
+    import plotly.express as px
+
+    st.title("Mappa tweet")
     st.write("Qui puoi inserire grafici sugli utenti più attivi, mappe geografiche, ecc.")
-    df2 = load_data("qgeo.csv")
-    # Creazione della figura
+
+    # 1. Caricamento dati
+    df2 = load_data("qgeo.csv")  # Assumo tu abbia una funzione load_data o usi read_csv
+
+    # 2. CONVERSIONE FONDAMENTALE: Trasforma la colonna in datetime
+    # Senza questo passaggio, lo slider e i filtri non funzioneranno
+    df2["event_date"] = pd.to_datetime(df2["event_date"])
+
+    # 3. CREAZIONE DELLO SLIDER (Range di date)
+    # Calcoliamo la data minima e massima presenti nel file per impostare i limiti dello slider
+    min_date = df2["event_date"].min().to_pydatetime()
+    max_date = df2["event_date"].max().to_pydatetime()
+
+    # Lo slider restituisce una tupla (inizio, fine)
+    start_date, end_date = st.slider(
+        "Seleziona intervallo temporale",
+        min_value=min_date,
+        max_value=max_date,
+        value=(min_date, max_date),  # Imposta il range iniziale (tutto selezionato)
+        format="DD/MM/YYYY"
+    )
+
+    # 4. FILTRAGGIO DEL DATAFRAME
+    # Creiamo una "maschera" per tenere solo le righe nell'intervallo scelto
+    mask = (df2["event_date"] >= start_date) & (df2["event_date"] <= end_date)
+    df_filtered = df2.loc[mask]  # Questo è il dataframe filtrato da passare alla mappa!
+
+    # Mostra quanti dati sono rimasti (utile per debug)
+    st.write(f"Visualizzando {len(df_filtered)} tweet tra il {start_date.date()} e il {end_date.date()}")
+
+    #Traiettoria uragano
+    harvey_path_data = {
+        'date': [
+            '2017-08-23 12:00', '2017-08-24 12:00', '2017-08-25 00:00',
+            '2017-08-25 18:00', '2017-08-26 03:00',  # Landfall a Rockport
+            '2017-08-26 12:00', '2017-08-27 12:00', '2017-08-28 12:00',
+            '2017-08-29 12:00', '2017-08-30 12:00'
+        ],
+        'lat': [21.5, 23.8, 24.8, 26.7, 27.8, 28.5, 29.0, 28.6, 28.1, 29.8],
+        'lon': [-92.5, -93.5, -94.5, -96.0, -96.8, -97.2, -97.3, -96.4, -94.9, -93.5],
+        'status': ['Tropical Depression', 'Tropical Storm', 'Hurricane Cat 1',
+                   'Hurricane Cat 3', 'Hurricane Cat 4 (Landfall)',
+                   'Hurricane Cat 1', 'Tropical Storm', 'Tropical Storm', 'Tropical Storm', 'Tropical Storm']
+    }
+    df_harvey = pd.DataFrame(harvey_path_data)
+    df_harvey['date'] = pd.to_datetime(df_harvey['date'])
+
+    # 5. CREAZIONE DELLA FIGURA (Usando df_filtered)
     fig = px.scatter_mapbox(
-        df2,  # Il tuo dataframe
-        lat="latitude",  # Nome della colonna latitudine
-        lon="longitude",  # Nome della colonna longitudine
-        # hover_name="Autore",   # Cosa appare in grassetto nel popup
-        hover_data=["followers", "event_date"],  # Altri dati nel popup
-        # color="Sentiment",     # COLORA i punti in base a una colonna!
-        # Mappatura colori personalizzata (opzionale)
-        # color_discrete_map={'Positivo': '#00CC96', 'Negativo': '#EF553B', 'Neutro': '#636EFA'},
-        # size="followers",      # (Opzionale) Dimensione del punto in base ai followers
-        size_max=15,  # Dimensione massima dei punti
-        zoom=5,  # Livello di zoom iniziale (1 = mondo intero)
-        height=800,  # Altezza della mappa in pixel
-        width=800,
+        df_filtered,  # <--- USARE IL DATAFRAME FILTRATO QUI
+        lat="latitude",
+        lon="longitude",
+        hover_data=["followers", "event_date"],
+        size_max=15,
+        zoom=5,
+        height=800,
         center={"lat": 29.7601, "lon": -95.3701}
     )
 
     # --- STILE DELLA MAPPA ---
-    # 'carto-positron' è uno stile chiaro e pulito gratuito.
-    # Altri stili gratuiti: 'open-street-map', 'carto-darkmatter'
-    fig.update_layout(mapbox_style="carto-positron")
-
-    # Rimuove i margini bianchi attorno alla mappa per un look più pulito
+    fig.update_layout(mapbox_style="carto-darkmatter")
     fig.update_layout(margin={"r": 0, "t": 0, "l": 0, "b": 0})
 
-    # Visualizza in Streamlit usando tutta la larghezza
+    fig.add_trace(go.Scattermapbox(
+        lat=df_harvey['lat'],
+        lon=df_harvey['lon'],
+        mode='lines+markers',  # Linea + Punti
+        name='Traiettoria Harvey',  # Nome nella legenda
+        marker=go.scattermapbox.Marker(
+            size=8,
+            color='red'  # Colore dei punti della traiettoria
+        ),
+        line=dict(
+            width=3,
+            color='orange'  # Colore della linea
+        ),
+        text=df_harvey['status'],  # Testo al passaggio del mouse (cat 1, 2, ecc)
+        hoverinfo='text+lat+lon'  # Cosa mostrare nel popup
+    ))
+
     st.plotly_chart(fig, use_container_width=True)
 
-    st.slider(label="Slider data",min_value=0, max_value=100, value=100, step=1)
-
-elif pagina == "Analisi Sentiment":
+elif pagina == "Analisi Sentimenti":
     st.title("Analisi del Sentiment")
     st.write("Qui puoi mostrare wordcloud o grafici a torta sul sentiment (Positivo/Negativo).")
     # Esempio segnaposto
