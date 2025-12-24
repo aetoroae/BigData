@@ -4,10 +4,22 @@ import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
 
+#TODO inserire un grafico lineare dei vari tipi di messaggi nel tempo
+#TODO centrare ultimo grafico ciambella
+#TODO inserire ciambella dati rilevanti
+#TODO inserire grafico sui danni
+
+#Nella mappa
+#TODO inserire minimi follower mappa
+#TODO inserire opzione emozione a AIDR classification
+#TODO migliorare traiettoria tornado
+
+#Nelle emozioni
+#TODO dei rilevanti classificare ognuno dei tweet secondo un LLM
+
 dati_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata"
 
-
-# --- CONFIGURAZIONE PAGINA (Opzionale ma consigliata) ---
+# --- CONFIGURAZIONE PAGINA ---
 st.set_page_config(page_title="Dashboard Big Data", layout="wide")
 
 # --- CARICAMENTO DATI (Meglio usare la cache per non ricaricare ogni volta) ---
@@ -19,11 +31,39 @@ def load_data(path):
     except FileNotFoundError:
         return None
 
+def formattanumeri(numero):
+    return  f"{numero:,}".replace(",", ".")
+
+def make_donut(values, names, title,dfin,colori):
+    fig = px.pie(
+        dfin,
+        values=values,
+        names=names,
+        hole=0.8,  # Questo crea l'effetto ciambella
+        color=names,
+        color_discrete_sequence=colori
+    )
+    # Aggiornamenti estetici per nascondere la legenda ingombrante e mettere il titolo
+    fig.update_layout(
+        title_text=title,
+        title_x=0.5,  # Centra il titolo
+        showlegend=False,
+        margin=dict(t=50, b=0, l=0, r=0)
+    )
+    # Mettiamo le etichette dentro o vicino
+    fig.update_traces(textposition='outside', textinfo='percent+label')
+    return fig
+
+#Dati
 df1 = load_data("q1_trend_giornaliero.csv")
 df1.rename(columns={'count': 'Numero tweet', 'date': 'Data'}, inplace=True)
+dfcat = load_data("q3_categorie.csv")
+dfcat['Stato'] = dfcat['AIDRLabel'].apply(
+        lambda x: 'Irrilevante' if x == 'not_related_or_irrelevant' else 'Rilevante'
+    )
 dftweet = load_data("q8_viral_tweets.csv")
 
-# --- SIDEBAR (BARRA LATERALE) DI NAVIGAZIONE ---
+# --- BARRA LATERALE DI NAVIGAZIONE ---
 st.sidebar.title("Menu Navigazione")
 try:
     # Esempio: cerca un file "logo.png" nella tua cartella
@@ -51,26 +91,49 @@ if pagina == "Home":
 
         # Calcoli
         totale = df1['Numero tweet'].sum()
-        valore_formattato = f"{totale:,}".replace(",", ".")
+        totaleretweet = df1['retweet_count'].sum()
+        totaleoriginali = totale - totaleretweet
 
-        st.title("Dashboard Vendite / Tweet")
+        st.title("Dashboard riassuntiva")
 
         # Colonne per metriche (estetica migliore)
-        col1, col2 = st.columns(2)
+        col1, col2, col3 = st.columns(3)
         with col1:
-            st.metric(label="Tweet analizzati", value=valore_formattato)
+            st.metric(label="Tweet analizzati", value=formattanumeri(totale))
+            st.plotly_chart(
+                make_donut('total_tweets', 'Stato', "Tweets Totali",dfcat,['#6C5CE7', '#FDCB6E']),
+                use_container_width=True,
+                height = 300,
+                width = 300
+            )
+            # 1. Crea un mini DataFrame Pandas per il grafico
+            df_chart = pd.DataFrame({
+                "Nomi": ["Retweets", "Originali"],
+                "Valori": [totaleretweet, totaleoriginali]
+            })
+            st.plotly_chart(
+                make_donut('Valori', 'Nomi', "Tweet/Retweet", df_chart,['#2D3436', '#55EFC4']),
+                use_container_width=True,
+                height=300,
+                width=300
+            )
+        with col2:
+            st.metric(label="Retweet analizzati", value=formattanumeri(totaleretweet))
+            st.plotly_chart(
+                make_donut('retweet_count', 'Stato', "Retweets",dfcat,['#6C5CE7', '#FDCB6E']),
+                use_container_width=True,
+                height = 300,
+                width = 300
+            )
+        with col3:
+            st.metric(label="Retweet analizzati", value=formattanumeri(totaleoriginali))
+            st.plotly_chart(
+                make_donut('original_count', 'Stato', "Tweets Originali",dfcat,['#6C5CE7', '#FDCB6E']),
+                use_container_width=True,
+                height = 300,
+                width = 300
+            )
 
-        st.markdown("---")
-        #Tweet virali
-        st.title("I 20 tweet più virali")
-
-        # 3. Visualizza
-        with st.container(height=600, border=True):
-            for index, row in dftweet.iterrows():
-                st.markdown(f"### 🔥 Count: {row['retweet_count']}")
-                st.write(row['tweet_text'])
-                st.markdown("---")  # Linea separatrice
-        #Fine tweet virali
         st.markdown("---")
         # 2. Grafico Plotly
         st.title("Tweet giornalieri: Uragano Harvey")
@@ -122,6 +185,17 @@ if pagina == "Home":
         )
 
         st.plotly_chart(fig_heat, use_container_width=True)
+        st.markdown("---")
+
+        # Tweet virali
+        st.title("I 20 tweet più virali")
+        # 3. Visualizza
+        with st.container(height=600, border=True):
+            for index, row in dftweet.iterrows():
+                st.markdown(f"### 🔥 Count: {row['retweet_count']}")
+                st.write(row['tweet_text'])
+                st.markdown("---")  # Linea separatrice
+        # Fine tweet virali
 
     else:
         st.error("Errore: Il file CSV non è stato trovato. Controlla il percorso.")
