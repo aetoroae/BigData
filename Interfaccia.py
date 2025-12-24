@@ -5,9 +5,8 @@ import plotly.graph_objects as go
 import plotly.express as px
 
 #TODO inserire un grafico lineare dei vari tipi di messaggi nel tempo
-#TODO centrare ultimo grafico ciambella
-#TODO inserire ciambella dati rilevanti
 #TODO inserire grafico sui danni
+#TODO sistemare testo
 
 #Nella mappa
 #TODO inserire minimi follower mappa
@@ -41,18 +40,41 @@ def make_donut(values, names, title,dfin,colori):
         names=names,
         hole=0.8,  # Questo crea l'effetto ciambella
         color=names,
-        color_discrete_sequence=colori
+        color_discrete_map=colori
     )
     # Aggiornamenti estetici per nascondere la legenda ingombrante e mettere il titolo
     fig.update_layout(
         title_text=title,
         title_x=0.5,  # Centra il titolo
         showlegend=False,
-        margin=dict(t=50, b=0, l=0, r=0)
+        margin=dict(t=20, b=160, l=0, r=0)
     )
     # Mettiamo le etichette dentro o vicino
     fig.update_traces(textposition='outside', textinfo='percent+label')
     return fig
+
+#Colori
+colors9 = {
+    "donation_and_volunteering": "#FF6B6B", # Corallo Neon
+    "relevant_information": "#FF9F43",      # Arancio Vitaminico
+    "sympathy_and_support": "#FFE66D",      # Giallo Pastello
+    "personal": "#55EFC4",                  # Menta Elettrico
+    "caution_and_advice": "#4ECDC4",        # Turchese
+    "infrastructure_and_utilities_damage": "#54A0FF", # Blu Elettrico
+    "injured_or_dead_people": "#A29BFE",    # Lavanda
+    "affected_individual": "#D6A2E8"        # Orchidea
+}
+
+colors1 = {
+    "Rilevante":"#6C5CE7",
+    "Irrilevante":"#FDCB6E"
+}
+
+colors2 = {
+    "Originali":"#55EFC4",
+    "Retweets":"#2D3436"
+}
+
 
 #Dati
 df1 = load_data("q1_trend_giornaliero.csv")
@@ -61,6 +83,9 @@ dfcat = load_data("q3_categorie.csv")
 dfcat['Stato'] = dfcat['AIDRLabel'].apply(
         lambda x: 'Irrilevante' if x == 'not_related_or_irrelevant' else 'Rilevante'
     )
+dfcatgrezzo = load_data("q3_categorie.csv")
+dfcatpulite = dfcatgrezzo[dfcatgrezzo['AIDRLabel'] != 'not_related_or_irrelevant']
+
 dftweet = load_data("q8_viral_tweets.csv")
 
 # --- BARRA LATERALE DI NAVIGAZIONE ---
@@ -93,6 +118,10 @@ if pagina == "Home":
         totale = df1['Numero tweet'].sum()
         totaleretweet = df1['retweet_count'].sum()
         totaleoriginali = totale - totaleretweet
+        df_chart = pd.DataFrame({
+            "Nomi": ["Retweets", "Originali"],
+            "Valori": [totaleretweet, totaleoriginali]
+        })
 
         st.title("Dashboard riassuntiva")
 
@@ -101,39 +130,51 @@ if pagina == "Home":
         with col1:
             st.metric(label="Tweet analizzati", value=formattanumeri(totale))
             st.plotly_chart(
-                make_donut('total_tweets', 'Stato', "Tweets Totali",dfcat,['#6C5CE7', '#FDCB6E']),
+                make_donut('total_tweets', 'Stato', "Tweets Totali",dfcat,colors1),
                 use_container_width=True,
-                height = 300,
-                width = 300
+                height = 400,
+                width = 400
             )
-            # 1. Crea un mini DataFrame Pandas per il grafico
-            df_chart = pd.DataFrame({
-                "Nomi": ["Retweets", "Originali"],
-                "Valori": [totaleretweet, totaleoriginali]
-            })
             st.plotly_chart(
-                make_donut('Valori', 'Nomi', "Tweet/Retweet", df_chart,['#2D3436', '#55EFC4']),
+                make_donut('total_tweets', 'AIDRLabel', "Tweets Originali", dfcatpulite, colors9),
                 use_container_width=True,
-                height=300,
-                width=300
+                height=400,
+                width=400
             )
         with col2:
             st.metric(label="Retweet analizzati", value=formattanumeri(totaleretweet))
             st.plotly_chart(
-                make_donut('retweet_count', 'Stato', "Retweets",dfcat,['#6C5CE7', '#FDCB6E']),
+                make_donut('retweet_count', 'Stato', "Retweets",dfcat,colors1),
                 use_container_width=True,
-                height = 300,
-                width = 300
+                height = 400,
+                width = 400
+            )
+            st.plotly_chart(
+                make_donut('retweet_count', 'AIDRLabel', "Tweets Originali", dfcatpulite, colors9),
+                use_container_width=True,
+                height=400,
+                width=400
             )
         with col3:
             st.metric(label="Retweet analizzati", value=formattanumeri(totaleoriginali))
             st.plotly_chart(
-                make_donut('original_count', 'Stato', "Tweets Originali",dfcat,['#6C5CE7', '#FDCB6E']),
+                make_donut('original_count', 'Stato', "Tweets Originali",dfcat,colors1),
                 use_container_width=True,
-                height = 300,
-                width = 300
+                height = 400,
+                width = 400
             )
-
+            st.plotly_chart(
+                make_donut('original_count', 'AIDRLabel', "Tweets Originali", dfcatpulite, colors9),
+                use_container_width=True,
+                height=400,
+                width=400
+            )
+        st.plotly_chart(
+            make_donut('Valori', 'Nomi', "Tweet/Retweet", df_chart, colors2),
+            use_container_width=True,
+            height=500,
+            width=500
+        )
         st.markdown("---")
         # 2. Grafico Plotly
         st.title("Tweet giornalieri: Uragano Harvey")
