@@ -5,7 +5,6 @@ import plotly.graph_objects as go
 import plotly.express as px
 
 #TODO inserire un grafico lineare dei vari tipi di messaggi nel tempo
-#TODO inserire grafico sui danni
 #TODO sistemare testo
 
 #Nella mappa
@@ -87,6 +86,8 @@ dfcatgrezzo = load_data("q3_categorie.csv")
 dfcatpulite = dfcatgrezzo[dfcatgrezzo['AIDRLabel'] != 'not_related_or_irrelevant']
 
 dftweet = load_data("q8_viral_tweets.csv")
+
+dfdisastri = load_data("q5_danni_tempo.csv")
 
 # --- BARRA LATERALE DI NAVIGAZIONE ---
 st.sidebar.title("Menu Navigazione")
@@ -227,7 +228,18 @@ if pagina == "Home":
 
         st.plotly_chart(fig_heat, use_container_width=True)
         st.markdown("---")
-
+        st.title("Danni causati")
+        fig = px.line(
+            dfdisastri,
+            x='event_date',
+            y='count',
+            title='Danni ad infrastrutture e servizi pubblici',
+            markers=True,  # Aggiunge i pallini sui punti dati
+            labels={'event_date': 'Data Evento', 'count': 'Numero di Tweet'}  # Rinomina le etichette assi
+        )
+        # 4. Visualizzazione
+        st.plotly_chart(fig, use_container_width=True)
+        st.markdown("---")
         # Tweet virali
         st.title("I 20 tweet più virali")
         # 3. Visualizza
