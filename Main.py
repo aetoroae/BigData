@@ -207,7 +207,7 @@ q8_viral_messages = df_final \
 
 #Query necessaria per visualizzare i dati su una mappa, purtroppo la maggior parte delle posizioni è spenta
 geo_df = df_final.select(
-    "json_id"
+    "json_id",
     "event_date",
     "latitude",
     "longitude",
