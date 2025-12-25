@@ -2,7 +2,11 @@
 import os
 import sys
 
+
+
 # Configurazione ambiente Hadoop per Windows, da disattivare su Linux o Macos
+os.environ['PYSPARK_PYTHON'] = sys.executable
+os.environ['PYSPARK_DRIVER_PYTHON'] = sys.executable
 os.environ['PYSPARK_SUBMIT_ARGS'] = '--driver-memory 8g pyspark-shell'
 os.environ['HADOOP_HOME'] = "C:\\hadoop"
 sys.path.append("C:\\hadoop\\bin")
@@ -13,8 +17,42 @@ os.environ['PATH'] = f"C:\\hadoop\\bin;{curr_path}"
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import TimestampType, StructField, StructType, StringType, FloatType
+from pyspark.sql.functions import pandas_udf
+from transformers import pipeline
 import pandas as pd
+import torch
 
+# Verifichiamo se la GPU è vista da Spark/Python
+print(f"GPU Disponibile: {torch.cuda.is_available()}")
+if torch.cuda.is_available():
+    print(f"Nome GPU: {torch.cuda.get_device_name(0)}")
+
+
+# --- DEFINIZIONE UDF PER GPU ---
+@pandas_udf(StringType())
+def classify_emotion_gpu(texts: pd.Series) -> pd.Series:
+    from transformers import pipeline
+
+    # device=0 forza l'uso della tua GTX 1060
+    # Se per caso la GPU non va, mette -1 (CPU)
+    device = 0 if torch.cuda.is_available() else -1
+
+    # Carichiamo il modello.
+    # 'distilroberta' è perfetto per la 1060: veloce e occupa poca VRAM (<1GB)
+    classifier = pipeline(
+        "text-classification",
+        model="j-hartmann/emotion-english-distilroberta-base",
+        top_k=1,
+        truncation=True,
+        batch_size=128,  # La 1060 6GB regge bene batch da 64 o 128
+        device=device
+    )
+
+    # Inferenza
+    predictions = classifier(texts.tolist())
+
+    # Estrazione label
+    return pd.Series([pred[0]['label'] for pred in predictions])
 # Creazione contesto spark
 spark = SparkSession.builder \
     .appName("DisasterTweetsIngestion") \
@@ -43,34 +81,37 @@ print(df.schema)
 #Pulizia JSON: è pieno di campi inutili ai fini dell'analisi
 print("Pulizia dati")
 df_cleaned = df.withColumn(
-    #Se presente il testo esteso lo prendo, altrimenti prendo l'altro
     "tweet_text",
-    F.coalesce(F.col("extended_tweet.full_text"), F.col("text"))
+    F.coalesce(
+        # 1. Se è un RETWEET LUNGO, prendi il testo completo dall'oggetto originale
+        F.col("retweeted_status.extended_tweet.full_text"),
+
+        # 2. Se è un RETWEET NORMALE, prendi il testo normale dall'oggetto originale
+        F.col("retweeted_status.text"),
+
+        # 3. Se è un TWEET LUNGO (non retweet), prendi il testo esteso
+        F.col("extended_tweet.full_text"),
+
+        # 4. Altrimenti prendi il testo base (spesso tagliato se non si trova nulla sopra)
+        F.col("text")
+    )
 ).withColumn(
     "created_at_ts",
-    #Si considera il fuso orario del texas, visto che i dati base utilizzano UTC+0
     F.from_utc_timestamp(
         F.to_timestamp(F.col("created_at"), "EEE MMM dd HH:mm:ss ZZZZ yyyy"),
         "America/Chicago"
     )
 ).select(
     F.col("id_str").alias("json_id"),
-    #Colonna con l'orario del Texas (UTC-5)
     F.col("created_at_ts"),
-
-    #Data
     F.to_date(F.col("created_at_ts")).alias("event_date"),
-
-    #Ora
     F.hour(F.col("created_at_ts")).alias("hour"),
-
     F.when(F.col("retweeted_status").isNotNull(), True).otherwise(False).alias("is_retweet"),
     F.col("tweet_text"),
-    #Luogo
     F.col("place.full_name").alias("place_name"),
-    #Coordinate geografiche
     F.col("coordinates.coordinates")[1].alias("latitude"),
-    F.col("coordinates.coordinates")[0].alias("longitude")
+    F.col("coordinates.coordinates")[0].alias("longitude"),
+    F.col("user.followers_count").alias("followers")
 )
 
 #Lettura del CSV contenente le etichette AIDR
@@ -95,6 +136,51 @@ df_master = df_cleaned.join(
     F.col("json_id") == F.col("TweetID"),
     "inner"
 ).drop(df_labels.Date)
+
+print("--- CLASSIFICAZIONE EMOZIONI (Ultra-Ottimizzata: Deduplica Testi) ---")
+
+# 1. FILTRO PRELIMINARE (Come prima: Solo Rilevanti)
+df_relevant_subset = df_master.filter(
+    (F.col("AIDRConfidence") >= MIN_CONFIDENCE) &
+    (F.col("AIDRLabel") != "not_related_or_irrelevant") &
+    (F.col("AIDRLabel").isNotNull())
+)
+
+# 2. DEDUPLICAZIONE
+# Invece di passare tutto, creiamo un dataframe di soli testi UNICI.
+# Se un messaggio è stato retwittato 5000 volte, la GPU lo calcolerà 1 volta sola.
+df_unique_texts = df_relevant_subset.select("tweet_text").distinct()
+
+# Ripartizioniamo i testi unici per la GPU
+df_unique_repart = df_unique_texts.coalesce(2)
+
+print("Inizio classificazione su testi unici...")
+
+# 3. CALCOLO AI SU TESTI UNICI
+df_unique_classified = df_unique_repart.withColumn(
+    "emotion",
+    classify_emotion_gpu(F.col("tweet_text"))
+)
+
+# 4. PROPAGAZIONE DEL RISULTATO (JOIN)
+# Riuniamo i risultati al dataset principale usando il testo come chiave.
+# Questo "copia" l'emozione calcolata su tutti i retweet che hanno quel testo.
+df_master_emotions = df_relevant_subset.join(
+    df_unique_classified,
+    on="tweet_text",
+    how="left"
+)
+
+# 5. CACHE & COUNT
+df_final = df_master_emotions.cache()
+
+# Count per forzare l'esecuzione
+count_reale = df_final.count()
+count_unici = df_unique_classified.count()
+
+print(f"Totale Tweet analizzati (inclusi retweet): {count_reale}")
+print(f"Chiamate effettive alla GPU (Testi Unici): {count_unici}")
+print(f"Risparmio di calcolo: {count_reale - count_unici} tweet evitati!")
 
 #Cache per velocizzare
 df_master.cache()
@@ -144,14 +230,15 @@ q3_category_dist = df_master \
 print("Calcolo Query 4 (Luoghi Critici)")
 critical_labels = ["injured_or_dead_people", "infrastructure_and_utilities_damage"]
 
-q4_critical_locations = df_master \
-    .filter(F.col("place_name").isNotNull()) \
-    .filter(F.col("AIDRLabel").isin(critical_labels)) \
-    .filter(F.col("AIDRConfidence") >= MIN_CONFIDENCE) \
-    .groupBy("place_name", "AIDRLabel") \
-    .count() \
-    .orderBy(F.desc("count")) \
-    .limit(100)
+#Query disattiva per imprecisione
+#q4_critical_locations = df_master \
+#    .filter(F.col("place_name").isNotNull()) \
+#    .filter(F.col("AIDRLabel").isin(critical_labels)) \
+#    .filter(F.col("AIDRConfidence") >= MIN_CONFIDENCE) \
+#    .groupBy("place_name", "AIDRLabel") \
+#    .count() \
+#    .orderBy(F.desc("count")) \
+#    .limit(100)
 
 print("Calcolo Query 5 (Danni nel tempo)")
 q5_damage_over_time = df_master \
@@ -161,12 +248,13 @@ q5_damage_over_time = df_master \
     .count() \
     .orderBy("event_date")
 
-print("Calcolo Query 6 (Empatia vs Danni)...")
-q6_emotion_vs_action = df_master \
-    .filter(F.col("AIDRConfidence") > MIN_CONFIDENCE) \
-    .groupBy("event_date", "AIDRLabel") \
-    .count() \
-    .orderBy("event_date")
+#Query disattivata per query più generale
+#print("Calcolo Query 6 (Empatia vs Danni)...")
+#q6_emotion_vs_action = df_master \
+#    .filter(F.col("AIDRConfidence") > MIN_CONFIDENCE) \
+#    .groupBy("event_date", "AIDRLabel") \
+#    .count() \
+#    .orderBy("event_date")
 
 print("Calcolo Query 7 (Matrice Giorno-Ora)...")
 
@@ -183,30 +271,40 @@ print("Calcolo Query 8 (Top Viral Tweets)...")
 # Filtriamo per categorie "utili" per evitare che vinca "Hello" o spam
 target_labels = ["caution_and_advice", "infrastructure_and_utilities_damage", "donation_and_volunteering"]
 
-q8_viral_messages = df_master \
+q8_viral_messages = df_final \
     .filter(F.col("AIDRLabel").isin(target_labels)) \
-    .groupBy("tweet_text", "AIDRLabel") \
+    .groupBy("tweet_text", "AIDRLabel", "emotion") \
     .count() \
     .withColumnRenamed("count", "retweet_count") \
     .orderBy(F.desc("retweet_count")) \
     .limit(20) # Prendiamo solo i top 50 messaggi virali
 
-print("Dati per")
-# Creiamo il DataFrame selezionando solo i campi necessari
-geo_df = df.select(
-    # Estraiamo la data dal timestamp
-    F.to_date(F.to_timestamp(F.col("created_at"), "EEE MMM dd HH:mm:ss ZZZZ yyyy")).alias("event_date"),
+print("Dati per Analisi Geospaziale...")
 
-    # Estraiamo le coordinate (Ricorda: array GeoJSON è [Longitudine, Latitudine])
-    F.col("coordinates.coordinates")[1].alias("latitude"),
-    F.col("coordinates.coordinates")[0].alias("longitude"),
-
-    # Numero di follower dell'utente
-    F.col("user.followers_count").alias("followers")
+# Usiamo df_final che ora ha anche le emozioni e i follower (se aggiunti sopra)
+geo_df = df_final.select(
+    "event_date",
+    "latitude",
+    "longitude",
+    "followers",     # Ora disponibile grazie alla modifica su df_cleaned
+    "emotion",       # L'emozione calcolata dalla GPU!
+    "AIDRLabel"      # Utile per colorare la mappa per categoria
 ).filter(
-    #Filtriamo dove le coordinate NON sono null
     F.col("latitude").isNotNull() & F.col("longitude").isNotNull()
 ).orderBy("event_date")
+
+
+# Raggruppiamo sia per DATA che per EMOZIONE
+q_emotion_daily = df_final.groupBy("event_date", "emotion").agg(
+    # 1. Totale Tweet per quella emozione in quel giorno
+    F.count("*").alias("total_count"),
+
+    # 2. Tweet Normali (Originali)
+    F.sum(F.when(F.col("is_retweet") == False, 1).otherwise(0)).alias("original_count"),
+
+    # 3. Retweet (Viralità)
+    F.sum(F.when(F.col("is_retweet") == True, 1).otherwise(0)).alias("retweet_count")
+).orderBy("event_date", F.desc("total_count")) # Ordiniamo per data, e poi per l'emozione più frequente
 
 # Mostriamo il risultato
 geo_df.show()
@@ -232,19 +330,19 @@ pdf_q2.to_csv(f"{output_dir}/q2_zoom_orario.csv", index=False)
 pdf_q3 = q3_category_dist.toPandas()
 pdf_q3.to_csv(f"{output_dir}/q3_categorie.csv", index=False)
 
-pdf_q4 = q4_critical_locations.toPandas()
-pdf_q4.to_csv(f"{output_dir}/q4_luoghi_critici.csv", index=False)
+#pdf_q4 = q4_critical_locations.toPandas()
+#pdf_q4.to_csv(f"{output_dir}/q4_luoghi_critici.csv", index=False)
 
 pdf_q5 = q5_damage_over_time.toPandas()
 pdf_q5.to_csv(f"{output_dir}/q5_danni_tempo.csv", index=False)
 
 # Q5
-pdf_q6 = q6_emotion_vs_action.toPandas()
+ #pdf_q6 = q6_emotion_vs_action.toPandas()
 # Pivot table con Pandas per avere le date sulle righe e le categorie come colonne
 # Questo rende facilissimo fare il grafico su Streamlit
-pdf_q6_pivot = pdf_q6.pivot(index='event_date', columns='AIDRLabel', values='count').fillna(0).reset_index()
-pdf_q6_pivot.rename(columns={'event_date': 'date'}, inplace=True)
-pdf_q6_pivot.to_csv(f"{output_dir}/q6_emotion_vs_action.csv", index=False)
+#pdf_q6_pivot = pdf_q6.pivot(index='event_date', columns='AIDRLabel', values='count').fillna(0).reset_index()
+#pdf_q6_pivot.rename(columns={'event_date': 'date'}, inplace=True)
+#pdf_q6_pivot.to_csv(f"{output_dir}/q6_emotion_vs_action.csv", index=False)
 
 # Q6
 pdf_q7 = q7_heatmap_data.toPandas()
@@ -257,6 +355,11 @@ pdf_q8.to_csv(f"{output_dir}/q8_viral_tweets.csv", index=False)
 
 pdf_qgeo = geo_df.toPandas()
 pdf_qgeo.to_csv(f"{output_dir}/qgeo.csv", index=False)
+
+
+
+q_emotion_daily.toPandas().to_csv(f"{output_dir}/q_emotion_stats.csv", index=False)
+print("Salvataggio statistiche emozioni completato.")
 
 print(f"Tutto fatto! I file sono in: {output_dir}")
 #Chiusura Spark
