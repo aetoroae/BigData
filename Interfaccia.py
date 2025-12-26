@@ -82,6 +82,7 @@ dfdisastri = load_data("q5_danni_tempo.csv")
 df_aidrcat = load_data("q_category_stats.csv")
 dfluoghi = load_data("q4_critical.csv")
 dfluoghi = dfluoghi.sort_values(by='count', ascending=False)
+dfgeo=load_data("qgeo.csv")
 
 #Dati sulla traiettoria dell'uragano hardcodati per comodità
 harvey_data = {
@@ -266,16 +267,15 @@ if pagina == "Home":
 
 elif pagina == "Mappa Tweet":
 
-    dfgeo=load_data("qgeo.csv")
-    # Aggiunta ID univoco sicura
+    #Aggiunta ID per la visualizzazione
     dfgeo = dfgeo.copy()
     dfgeo['id_univoco'] = dfgeo.index
 
-    # --- SIDEBAR ---
+    #Nuove opzione per la sidebar quando la scheda è attiva
     st.sidebar.header("Filtri Visualizzazione")
 
-    # Checkbox per la traiettoria
-    show_hurricane = st.sidebar.checkbox("🌪️ Mostra Traiettoria Harvey", value=True)
+    #Checkbox per la traiettoria
+    show_hurricane = st.sidebar.checkbox("Mostra Traiettoria Harvey🌪️", value=True)
 
     color_option = st.sidebar.radio(
         "Colora in base a:",
@@ -283,42 +283,31 @@ elif pagina == "Mappa Tweet":
         format_func=lambda x: "Etichetta AIDR" if x == "AIDRLabel" else "Emozione"
     )
 
-    retweet_filter = st.sidebar.radio(
-        "Filtra Retweet:",
-        options=["Tutti", "Solo Retweet", "Solo Tweet Originali"]
-    )
-
-    # Slider Follower
-    min_f = int(dfgeo['followers'].min()) if not dfgeo.empty else 0
-    max_f = int(dfgeo['followers'].max()) if not dfgeo.empty else 100
-    min_followers = st.sidebar.slider("Minimo Follower:", min_value=min_f, max_value=max_f, value=0)
-
     date_mode = st.sidebar.radio("Periodo:", options=["Tutta la durata", "Data specifica"])
 
-    # --- FILTRAGGIO ---
-    df_filtered = dfgeo[dfgeo['followers'] >= min_followers]
 
-    if retweet_filter == "Solo Retweet":
-        df_filtered = df_filtered[df_filtered['is_retweet'] == True]
-    elif retweet_filter == "Solo Tweet Originali":
-        df_filtered = df_filtered[df_filtered['is_retweet'] == False]
-
+    df_filtered = dfgeo.copy()
     if date_mode == "Data specifica":
         available_dates = sorted(df_filtered['event_date'].unique())
         if available_dates:
             selected_date = st.sidebar.select_slider("Seleziona data:", options=available_dates)
             df_filtered = df_filtered[df_filtered['event_date'] == selected_date]
 
-    # --- VISUALIZZAZIONE MAPPA ---
-    st.title("📍 Mappa Tweet & Uragano Harvey")
+    min_f = int(dfgeo['followers'].min()) if not df_filtered.empty else 0
+    max_f = int(dfgeo['followers'].max()) if not df_filtered.empty else 100
+    min_followers = st.sidebar.slider("Minimo Follower:", min_value=min_f, max_value=max_f, value=0)
+
+    df_filtered = df_filtered[df_filtered['followers'] >= min_followers]
+
+    #Mappa
+    st.title("Mappa Tweet & Uragano Harvey📍")
 
     col1, col2 = st.columns(2)
     col1.metric("Tweet visualizzati", len(df_filtered))
-    col2.metric("Utenti unici", df_filtered['nickname'].nunique())
 
     if not df_filtered.empty:
         try:
-            # 1. Creiamo la mappa base con i TWEET (Plotly Express)
+            #Mappa base
             fig = px.scatter_mapbox(
                 df_filtered,
                 lat="latitude",
@@ -333,7 +322,7 @@ elif pagina == "Mappa Tweet":
                 height=600
             )
 
-            # 2. Aggiungiamo la TRAIETTORIA URAGANO (Plotly Graph Objects) se la checkbox è attiva
+            #Traiettoria
             if show_hurricane:
                 fig.add_trace(go.Scattermapbox(
                     mode="lines+markers",
@@ -350,25 +339,25 @@ elif pagina == "Mappa Tweet":
             fig.update_layout(margin={"r": 0, "t": 40, "l": 0, "b": 0})
             fig.update_layout(legend=dict(yanchor="top", y=0.99, xanchor="left", x=0.01))
 
-            # Interattività
+            #Evento click
             event = st.plotly_chart(fig, use_container_width=True, on_select="rerun", selection_mode="points")
 
-            # --- GESTIONE CLICK SUI TWEET ---
+            #Gestione evento
             st.subheader("Dettagli Tweet Selezionati")
             selected_points = event.selection.get("points", []) if event and "selection" in event else []
 
             if selected_points:
-                # Filtriamo solo i punti che hanno un customdata (i tweet). La traiettoria non ha customdata [id], quindi non darà errore.
+                #Filtriamo solo i punti che hanno un customdata (i tweet). La traiettoria non ha customdata [id], quindi non darà errore
                 selected_indices = []
                 for p in selected_points:
-                    # Controlliamo se è un punto del dataset tweet (curveNumber 0 solitamente, o controlliamo customdata)
+                    #Controlliamo se è un punto del dataset tweet (curveNumber 0 solitamente, o controlliamo customdata)
                     if "customdata" in p:
                         selected_indices.append(p["customdata"][0])
 
                 selected_rows = dfgeo[dfgeo['id_univoco'].isin(selected_indices)]
 
                 if not selected_rows.empty:
-                    st.info(f"Selezionati: {len(selected_rows)}")
+                    st.info(f"Selezionato")
                     for _, row in selected_rows.iterrows():
                         with st.container():
                             st.markdown("---")
@@ -376,14 +365,12 @@ elif pagina == "Mappa Tweet":
                             with c1:
                                 st.markdown(f"**👤 {row['nickname']}**")
                                 st.caption(f"Data: {row['event_date']}")
-                                if row['is_retweet']:
-                                    st.badge("Retweet")
                             with c2:
                                 st.markdown(f"##### {row['tweet_text']}")
-                                st.markdown(f"**Info:** `{row['emotion']}`")
+                                st.markdown(f"**Emozione:** `{row['emotion']}`")
+                                st.markdown(f"**AIDR Label:** `{row['AIDRLabel']}`")
             else:
-                st.info(
-                    "👆 Clicca su un pallino colorato (tweet) per vedere i dettagli. La linea rossa indica il percorso dell'uragano.")
+                st.info("👆 Clicca su un pallino colorato (tweet) per vedere i dettagli. La linea rossa indica il percorso dell'uragano.")
 
         except Exception as e:
             st.error(f"Errore generazione mappa: {e}")
