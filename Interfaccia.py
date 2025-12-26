@@ -83,6 +83,7 @@ df_aidrcat = load_data("q_category_stats.csv")
 dfluoghi = load_data("q4_critical.csv")
 dfluoghi = dfluoghi.sort_values(by='count', ascending=False)
 dfgeo=load_data("qgeo.csv")
+dfemozioni = load_data("q_emotion_stats.csv")
 
 #Dati sulla traiettoria dell'uragano hardcodati per comodità
 harvey_data = {
@@ -118,7 +119,7 @@ if pagina == "Home":
     #Un controllo sui dati
     if df1 is not None and dftweet is not None:
         #Titolo della pagina
-        st.markdown("<h1 style='text-align: center;'>Progetto Big data: Analisi del dataset sui tweet riguardanti l'uragano Harvey</h1>", unsafe_allow_html=True)
+        st.title("Progetto Big data: analisi del dataset sui tweet riguardanti l'uragano Harvey👩🏻‍💻")
 
         #Calcoli della somma dei tweet per le varie categorie
         totale = df1['Numero tweet'].sum()
@@ -379,16 +380,13 @@ elif pagina == "Mappa Tweet":
 
 elif pagina == "Analisi Sentimenti":
 
-    dfemozioni = load_data("q_emotion_stats.csv")
-
-    # --- SECURITY CHECK: Riconvertiamo per sicurezza fuori dalla cache ---
-    # Questo risolve il problema se la cache contiene vecchi dati formattati male
+    #Questo risolve il problema se la cache contiene vecchi dati formattati male
     dfemozioni['event_date'] = pd.to_datetime(dfemozioni['event_date'])
 
-    # --- 2. SIDEBAR (FILTRI) ---
+    #Filtri sulla sidebar
     st.sidebar.header("Filtri e Opzioni")
 
-    # Selezione Metrica
+    #Selezione Metrica
     metric_options = {
         'Totale': 'total_count',
         'Tweet Originali': 'original_count',
@@ -397,7 +395,7 @@ elif pagina == "Analisi Sentimenti":
     selected_metric_label = st.sidebar.selectbox("Seleziona Metrica", list(metric_options.keys()))
     selected_metric = metric_options[selected_metric_label]
 
-    # Selezione Emozioni
+    #Selezione Emozioni
     all_emotions = sorted(dfemozioni['emotion'].unique())
     selected_emotions = st.sidebar.multiselect(
         "Seleziona Emozioni da visualizzare",
@@ -405,18 +403,17 @@ elif pagina == "Analisi Sentimenti":
         default=all_emotions
     )
 
-    # Filtro del DataFrame
+    #Filtro del DataFrame
     df_filtered = dfemozioni[dfemozioni['emotion'].isin(selected_emotions)]
 
-    # --- 3. MAIN PAGE ---
-    st.title("📊 Analisi Temporale Emozioni")
+    #Pagina effettiva
+    st.title("Analisi Temporale Emozioni📊")
     st.markdown(f"Visualizzazione dei dati per: **{selected_metric_label}**")
 
-    # --- CONTROLLO ANTI-ERRORE ---
+    #Ci deve essere qualcosa da visualizzare
     if df_filtered.empty:
-        st.warning("⚠️ Nessun dato da visualizzare. Seleziona almeno un'emozione dalla barra laterale.")
+        st.warning("Nessun dato da visualizzare. Seleziona almeno un'emozione dalla barra laterale.⚠️")
         st.stop()
-    # -----------------------------
 
     # KPI Generali
     total_volume = df_filtered[selected_metric].sum()
@@ -430,7 +427,7 @@ elif pagina == "Analisi Sentimenti":
 
     st.divider()
 
-    # --- 4. GRAFICO 1: TIME SERIES ---
+    #Time series delle emozioni
     st.subheader("📈 Andamento nel Tempo")
 
     fig_line = px.line(
@@ -446,17 +443,16 @@ elif pagina == "Analisi Sentimenti":
     fig_line.update_layout(xaxis_title="", hovermode="x unified")
     st.plotly_chart(fig_line, use_container_width=True)
 
-    # --- 5. GRAFICO 2: DONUT CHART (CIAMBELLA) ---
+    #Grafico a ciambella riassuntivo
     st.subheader("Distribuzione emozioni🍩")
 
-    df_grouped = df_filtered.groupby('emotion')[selected_metric].sum().reset_index().sort_values(by=selected_metric,
-                                                                                                 ascending=False)
+    df_grouped = df_filtered.groupby('emotion')[selected_metric].sum().reset_index().sort_values(by=selected_metric,ascending=False)
     fig_donut = px.pie(
         df_grouped,
         names='emotion',
         values=selected_metric,
         color='emotion',
-        hole=0.4,  # Questo parametro trasforma la torta in ciambella
+        hole=0.4,
         title=f"Quote Totali ({selected_metric_label})",
         labels={'emotion': 'Emozione', selected_metric: 'Conteggio'}
     )
@@ -466,7 +462,7 @@ elif pagina == "Analisi Sentimenti":
 
     st.divider()
 
-    # --- 6. GRAFICO 3: 100% STACKED BAR CHART ---
+    #Bar chart con percentuali, serve a capire come variano le emozioni anche nei giorni e selezionando i tipi di tweet
     st.subheader("📊 Composizione Percentuale Giornaliera")
 
     fig_bar_pct = px.bar(
@@ -483,7 +479,7 @@ elif pagina == "Analisi Sentimenti":
         template="plotly_white"
     )
 
-    # Questa è la parte magica: imposta le barre al 100%
+    #Imposto le barre in percentuale mode
     fig_bar_pct.update_layout(
         barmode='stack',
         barnorm='percent',
@@ -491,7 +487,7 @@ elif pagina == "Analisi Sentimenti":
         yaxis_title="Percentuale (%)"
     )
 
-    # Opzionale: Formattazione tooltip per vedere il valore preciso
+    #Serve a vedere il valore preciso
     fig_bar_pct.update_traces(hovertemplate='%{y:.1f}%')
 
     st.plotly_chart(fig_bar_pct, use_container_width=True)
