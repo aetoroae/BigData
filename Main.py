@@ -62,8 +62,7 @@ path_input_csv = "C:/Users/Cristian Trofusha/Desktop/Bigdata/DisastriNaturali/ha
 #Cartella dei risultati
 output_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata/Risultati"
 
-#Confidenza sull'AIDR, considerando 10 le categorie totali un predittore casuale avrebbe una confidence di 0.1
-MIN_CONFIDENCE = 0.2
+MIN_CONFIDENCE = 0
 
 df = spark.read.json(path_input_json)
 
@@ -99,7 +98,8 @@ df_cleaned = df.withColumn(
     F.col("place.full_name").alias("place_name"),
     F.col("coordinates.coordinates")[1].alias("latitude"),
     F.col("coordinates.coordinates")[0].alias("longitude"),
-    F.col("user.followers_count").alias("followers")
+    F.col("user.followers_count").alias("followers"),
+    F.col("user.screen_name").alias("nickname")
 )
 
 #Lettura del CSV contenente le etichette AIDR
@@ -163,14 +163,26 @@ df_master.cache()
 #Esecuzione delle query
 
 #Query per contare i numeri di tweet/retweet/ tweet totali per giorno
-q1_daily_trend = df_cleaned.groupBy("event_date").agg(
+q1_daily_trend = (df_master.groupBy("event_date")
+    .agg(
     #Conteggio totale tweet
     F.count("*").alias("count"),
 
     #Conteggio retweet e originali
     #Somma 1 se la colonna 'is_retweet' è True, altrimenti 0
     F.sum(F.when(F.col("is_retweet") == True, 1).otherwise(0)).alias("retweet_count")
-).orderBy("event_date")
+).orderBy("event_date"))
+
+#Stessa query ma che non conta quelli non rilevanti
+q11_daily_trend = (df_final.groupBy("event_date")
+    .agg(
+    #Conteggio totale tweet
+    F.count("*").alias("count"),
+
+    #Conteggio retweet e originali
+    #Somma 1 se la colonna 'is_retweet' è True, altrimenti 0
+    F.sum(F.when(F.col("is_retweet") == True, 1).otherwise(0)).alias("retweet_count")
+).orderBy("event_date"))
 
 #Query per contare i tweet di ogni AIDRcategory che supera la soglia, ciò si potrebbe fare anche da frontend
 #visto che i dati sono pochi, ma questa certamente ottimizza facendola una volta sola
@@ -189,13 +201,24 @@ q3_category_dist = df_master \
 ) \
     .orderBy(F.desc("total_tweets"))
 
+#Definiamo le categorie "pericolose" basate sulla tassonomia del paper
+critical_labels = ["injured_or_dead_people", "infrastructure_and_utilities_damage"]
+q4_critical_locations = df_final \
+    .filter(F.col("place_name").isNotNull()) \
+    .filter(F.col("AIDRLabel").isin(critical_labels)) \
+    .groupBy("place_name") \
+    .agg(
+        F.count("*").alias("count")
+    ) \
+    .orderBy(F.desc("count")) \
+    .limit(5)
+
     #Query che somma i Tweet per ora e giorno considerando il fuso orario americano
-q7_heatmap_data = df_master \
+q7_heatmap_data = df_final \
     .groupBy("event_date", "hour") \
     .count() \
     .withColumnRenamed("count", "intensity") \
     .orderBy("event_date", "hour")
-
 
 #Query per trovare i 20 messaggi più virali dell'emergenza considerando
 q8_viral_messages = df_final \
@@ -207,13 +230,15 @@ q8_viral_messages = df_final \
 
 #Query necessaria per visualizzare i dati su una mappa, purtroppo la maggior parte delle posizioni è spenta
 geo_df = df_final.select(
-    "json_id",
     "event_date",
     "latitude",
     "longitude",
+    "tweet_text",
     "followers",
     "emotion",
-    "AIDRLabel"
+    "AIDRLabel",
+    "is_retweet",
+    "nickname"
 ).filter(
     F.col("latitude").isNotNull() & F.col("longitude").isNotNull() #Scarto quelli senza informazioni sulla posizione
 ).orderBy("event_date")
@@ -243,7 +268,6 @@ q_category_daily = df_final.groupBy("event_date", "AIDRLabel").agg(
     F.sum(F.when(F.col("is_retweet") == True, 1).otherwise(0)).alias("retweet_count")
 ).orderBy("event_date", F.desc("total_count")) # Ordiniamo per data, e poi per l'emozione più frequente
 
-#TODO query per le 20 parole più utilizzate per categoria e in generale
 
 #Salvataggio CSV
 
@@ -256,6 +280,10 @@ pdf_q1 = q1_daily_trend.toPandas()
 pdf_q1.rename(columns={'event_date': 'date'}, inplace=True)
 pdf_q1.to_csv(f"{output_dir}/q1_trend_giornaliero.csv", index=False)
 
+pdf_q11 = q11_daily_trend.toPandas()
+pdf_q11.rename(columns={'event_date': 'date'}, inplace=True)
+pdf_q11.to_csv(f"{output_dir}/q11_trend_giornaliero.csv", index=False)
+
 pdf_q7 = q7_heatmap_data.toPandas()
 pdf_q7.rename(columns={'event_date': 'date'}, inplace=True)
 pdf_q7.to_csv(f"{output_dir}/q7_heatmap.csv", index=False)
@@ -265,6 +293,7 @@ geo_df.toPandas().to_csv(f"{output_dir}/qgeo.csv", index=False)
 q_emotion_daily.toPandas().to_csv(f"{output_dir}/q_emotion_stats.csv", index=False)
 q_category_daily.toPandas().to_csv(f"{output_dir}/q_category_stats.csv", index=False)
 q3_category_dist.toPandas().to_csv(f"{output_dir}/q3_categorie.csv", index=False)
+q4_critical_locations.toPandas().to_csv(f"{output_dir}/q4_critical.csv", index=False)
 
 #Chiusura Spark
 spark.stop()
