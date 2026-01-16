@@ -24,7 +24,7 @@ print(f"GPU Disponibile: {torch.cuda.is_available()}")
 if torch.cuda.is_available():
     print(f"Nome GPU: {torch.cuda.get_device_name(0)}")
 
-#Funzione che classifica i messaggi tweet mediante
+#Funzione che classifica i messaggi tweet mediante LLM
 @pandas_udf(StringType())
 def classify_emotion_gpu(texts: pd.Series) -> pd.Series:
     from transformers import pipeline
@@ -76,10 +76,10 @@ df_cleaned = df.withColumn(
         #Retweet corto
         F.col("retweeted_status.text"),
 
-        #Retweet lungo
+        #Tweet lungo
         F.col("extended_tweet.full_text"),
 
-        #Retweet corto
+        #Tweet corto
         F.col("text")
     )
 ).withColumn(
@@ -110,7 +110,7 @@ csv_schema = StructType([
     StructField("AIDRConfidence", FloatType(), True)
 ])
 
-#Lettura delle labels del csv
+#Scrittura delle labels del csv
 df_labels = spark.read \
     .option("header", "true") \
     .option("sep", "\t") \
@@ -140,7 +140,7 @@ df_unique_texts = df_relevant_subset.select("tweet_text").distinct()
 #Ripartizione dei testi unici da dare in pasto alla GPU, solo 2 cosi non esplode tutto
 df_unique_repart = df_unique_texts.coalesce(2)
 
-#Ora avviene la classificazione, con la mia GTX 1060 ci mette 10 minuti circa
+#Ora avviene la classificazione, con la mia GTX 1060 ci mette 30 minuti circa
 df_unique_classified = df_unique_repart.withColumn(
     "emotion",
     classify_emotion_gpu(F.col("tweet_text"))
@@ -220,7 +220,7 @@ q7_heatmap_data = df_final \
     .withColumnRenamed("count", "intensity") \
     .orderBy("event_date", "hour")
 
-#Query per trovare i 20 messaggi più virali dell'emergenza considerando
+#Query per trovare i 20 messaggi più virali dell'emergenza
 q8_viral_messages = df_final \
     .groupBy("tweet_text", "AIDRLabel", "emotion") \
     .count() \

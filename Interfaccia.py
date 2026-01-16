@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 
 dati_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata/Risultati"
+imm_dir = "C:/Users/Cristian Trofusha/Desktop/Bigdata"
 
 #Configurazione pagina
 st.set_page_config(page_title="Dashboard Big Data", layout="wide")
@@ -100,7 +101,7 @@ st.sidebar.title("Barra navigazione")
 
 #Caricamento immagine
 try:
-    st.sidebar.image(f"{dati_dir}/logo.jpg", width=200)
+    st.sidebar.image(f"{imm_dir}/logo.jpg", width=200)
 except:
     #Se non la trova non la carica
     pass
@@ -142,7 +143,7 @@ if pagina == "Home":
                 width = 500
             )
             st.plotly_chart(
-                make_donut('total_tweets', 'AIDRLabel', "Tweets Originali", dfcatpulite, colors9),
+                make_donut('total_tweets', 'AIDRLabel', "Tweets Totali", dfcatpulite, colors9),
                 use_container_width=True,
                 height=500,
                 width=500
@@ -156,7 +157,7 @@ if pagina == "Home":
                 width = 500
             )
             st.plotly_chart(
-                make_donut('retweet_count', 'AIDRLabel', "Tweets Originali", dfcatpulite, colors9),
+                make_donut('retweet_count', 'AIDRLabel', "Retweets", dfcatpulite, colors9),
                 use_container_width=True,
                 height=500,
                 width=500
@@ -234,7 +235,7 @@ if pagina == "Home":
             title='Analisi Trend per Categoria',
             markers=True,
             labels={
-                'event_date': 'Data Evento',
+                'event_date': 'Data',
                 'total_count': 'Numero di Tweet',
                 'AIDRLabel': 'Categoria'
             }
